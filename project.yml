@@ -1,0 +1,53 @@
+name: PulsOxi
+options:
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: 5H6B8DE8HE
+    PULSOXI_APP_ID: com.$(DEVELOPMENT_TEAM).PulsOxi
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+packages:
+  PulsOxiKit:
+    path: Packages/PulsOxiKit
+targets:
+  PulsOxi:
+    type: application
+    platform: iOS
+    sources:
+      - path: PulsOxi
+    dependencies:
+      - package: PulsOxiKit
+        product: PulsOxiKit
+    entitlements:
+      path: PulsOxi/PulsOxi.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+    info:
+      path: PulsOxi/Info.plist
+      properties:
+        CFBundleDisplayName: PulsOxi
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        NSBluetoothAlwaysUsageDescription: Verbindet sich mit dem Pulsoximeter, um Messwerte zu empfangen.
+        NSHealthUpdateUsageDescription: Speichert Minuten-Mittelwerte von Sauerstoffsättigung und Puls in Apple Health.
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(PULSOXI_APP_ID)
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+schemes:
+  PulsOxi:
+    build:
+      targets:
+        PulsOxi: all

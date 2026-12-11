@@ -1,0 +1,17 @@
+default_platform(:ios)
+
+platform :ios do
+  desc "Build für den Simulator"
+  lane :build do
+    sh("xcodegen", "generate")
+    sh("xcodebuild", "build", "-project", "PulsOxi.xcodeproj", "-scheme", "PulsOxi",
+       "-destination", "platform=iOS Simulator,name=iPhone 18 Pro Max",
+       "-derivedDataPath", "#{Dir.home}/Library/Caches/PulsOxi-DerivedData")
+  end
+
+  desc "Unit-Tests des Pakets"
+  lane :test do
+    sh("swift", "test", "--package-path", "Packages/PulsOxiKit",
+       "--scratch-path", "#{Dir.home}/Library/Caches/PulsOxiKit-build")
+  end
+end
