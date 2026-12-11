@@ -456,7 +456,7 @@ struct DashboardView: View {
                         ProgressView("Suche läuft …")
                     case .idle:
                         ContentUnavailableView(
-                            "Keine Geräte gefunden",
+                            "Keine passenden Geräte gefunden",
                             systemImage: "dot.radiowaves.left.and.right",
                             description: Text("Pulsoximeter einschalten und erneut suchen.")
                         )

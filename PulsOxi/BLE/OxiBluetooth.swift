@@ -109,11 +109,14 @@ extension OxiBluetooth: CBCentralManagerDelegate {
                                     advertisementData: [String: Any],
                                     rssi RSSI: NSNumber) {
         let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
+        let advertisesPLX = ((advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? [])
+            .contains(CBUUID(string: "1822"))
         MainActor.assumeIsolated {
             let rawName = peripheral.name ?? advertisedName
             let name = rawName.flatMap { $0.isEmpty ? nil : $0 }
-                ?? "Unbekanntes Gerät \(peripheral.identifier.uuidString.prefix(8))"
-            let device = OxiDevice(id: peripheral.identifier, name: name)
+            guard OxiDeviceFilter.isCandidate(name: name, advertisesPLX: advertisesPLX) else { return }
+            let device = OxiDevice(id: peripheral.identifier,
+                                   name: name ?? "PulsOximeter")
             peripherals[device.id] = peripheral
             if discovered[device.id] == nil {
                 discovered[device.id] = device
