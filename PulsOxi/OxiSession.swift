@@ -1,0 +1,78 @@
+import Foundation
+import Observation
+import SwiftData
+import PulsOxiKit
+
+@MainActor
+@Observable
+final class OxiSession {
+    private(set) var live: OxiReading?
+    private(set) var simulationStarted = false
+
+    private let context: ModelContext
+    private let health = HealthWriter()
+    private var aggregator = MinuteAggregator()
+
+    init(container: ModelContainer) {
+        context = container.mainContext
+    }
+
+    func receive(_ reading: OxiReading) {
+        live = reading
+        context.insert(Reading(timestamp: reading.timestamp, spo2: reading.spo2,
+                               pulse: reading.pulse, perfusionIndex: reading.perfusionIndex))
+        if let summary = aggregator.add(reading) {
+            persist(summary)
+        }
+    }
+
+    func finishMinute() {
+        if let summary = aggregator.finish() { persist(summary) }
+    }
+
+    func syncPending() async {
+        let descriptor = FetchDescriptor<MinuteAverage>(predicate: #Predicate { !$0.healthSynced })
+        guard let pending = try? context.fetch(descriptor) else { return }
+        for average in pending { await sync(average) }
+    }
+
+    func startSimulation() {
+        guard !simulationStarted else { return }
+        simulationStarted = true
+        Task { await health.requestAuthorization() }
+        Task {
+            var timestamp = Date()
+            while !Task.isCancelled {
+                timestamp = timestamp.addingTimeInterval(5)
+                receive(OxiReading(spo2: 97, pulse: 72, perfusionIndex: 1.2, timestamp: timestamp))
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+    }
+
+    private func persist(_ summary: MinuteSummary) {
+        let start = summary.minuteStart
+        let descriptor = FetchDescriptor<MinuteAverage>(predicate: #Predicate { $0.minuteStart == start })
+        if let existing = try? context.fetch(descriptor).first {
+            if !existing.healthSynced { Task { await sync(existing) } }
+            return
+        }
+        let average = MinuteAverage(minuteStart: start, spo2: summary.spo2,
+                                    pulse: summary.pulse, sampleCount: summary.sampleCount)
+        context.insert(average)
+        try? context.save()
+        Task { await sync(average) }
+    }
+
+    private func sync(_ average: MinuteAverage) async {
+        let summary = MinuteSummary(minuteStart: average.minuteStart, spo2: average.spo2,
+                                    pulse: average.pulse, sampleCount: average.sampleCount)
+        do {
+            try await health.write(summary)
+            average.healthSynced = true
+            try? context.save()
+        } catch {
+            // shortcut: write failures stay unsynced and are retried on next launch
+        }
+    }
+}
