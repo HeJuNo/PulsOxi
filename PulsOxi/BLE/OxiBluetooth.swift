@@ -31,6 +31,8 @@ final class OxiBluetooth: NSObject {
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var discovered: [UUID: OxiDevice] = [:]
     private var scanRequested = false
+    private var expectedSubscriptions: Set<CBUUID> = []
+    private var activeSubscriptions: Set<CBUUID> = []
 
     func startScan() {
         scanRequested = true
@@ -57,6 +59,8 @@ final class OxiBluetooth: NSObject {
         }
         peripheral = found
         found.delegate = self
+        expectedSubscriptions.removeAll()
+        activeSubscriptions.removeAll()
         onStateChange?(.connecting(device.name))
         manager.connect(found)
     }
@@ -64,6 +68,8 @@ final class OxiBluetooth: NSObject {
     func disconnect() {
         if let peripheral { manager.cancelPeripheralConnection(peripheral) }
         peripheral = nil
+        expectedSubscriptions.removeAll()
+        activeSubscriptions.removeAll()
         onStateChange?(.idle)
     }
 
@@ -102,8 +108,11 @@ extension OxiBluetooth: CBCentralManagerDelegate {
                                     didDiscover peripheral: CBPeripheral,
                                     advertisementData: [String: Any],
                                     rssi RSSI: NSNumber) {
+        let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         MainActor.assumeIsolated {
-            guard let name = peripheral.name, !name.isEmpty else { return }
+            let rawName = peripheral.name ?? advertisedName
+            let name = rawName.flatMap { $0.isEmpty ? nil : $0 }
+                ?? "Unbekanntes Gerät \(peripheral.identifier.uuidString.prefix(8))"
             let device = OxiDevice(id: peripheral.identifier, name: name)
             peripherals[device.id] = peripheral
             if discovered[device.id] == nil {
@@ -124,6 +133,8 @@ extension OxiBluetooth: CBCentralManagerDelegate {
                                     error: Error?) {
         MainActor.assumeIsolated {
             self.peripheral = nil
+            expectedSubscriptions.removeAll()
+            activeSubscriptions.removeAll()
             onStateChange?(.idle)
         }
     }
@@ -133,6 +144,8 @@ extension OxiBluetooth: CBCentralManagerDelegate {
                                     error: Error?) {
         MainActor.assumeIsolated {
             self.peripheral = nil
+            expectedSubscriptions.removeAll()
+            activeSubscriptions.removeAll()
             onStateChange?(.idle)
             onDisconnect?()
         }
@@ -155,14 +168,40 @@ extension OxiBluetooth: CBPeripheralDelegate {
                                 didDiscoverCharacteristicsFor service: CBService,
                                 error: Error?) {
         MainActor.assumeIsolated {
-            guard error == nil, let characteristics = service.characteristics, !characteristics.isEmpty else {
+            guard error == nil, let characteristics = service.characteristics else {
                 manager.cancelPeripheralConnection(peripheral)
                 return
             }
-            for characteristic in characteristics {
+            let notifying = characteristics.filter {
+                $0.properties.contains(.notify) || $0.properties.contains(.indicate)
+            }
+            guard !notifying.isEmpty else {
+                manager.cancelPeripheralConnection(peripheral)
+                return
+            }
+            expectedSubscriptions = Set(notifying.map(\.uuid))
+            activeSubscriptions = []
+            for characteristic in notifying {
                 peripheral.setNotifyValue(true, for: characteristic)
             }
-            onStateChange?(.connected(peripheral.name ?? "PulsOximeter"))
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral,
+                                didUpdateNotificationStateFor characteristic: CBCharacteristic,
+                                error: Error?) {
+        MainActor.assumeIsolated {
+            guard error == nil, characteristic.isNotifying else {
+                expectedSubscriptions.removeAll()
+                activeSubscriptions.removeAll()
+                manager.cancelPeripheralConnection(peripheral)
+                return
+            }
+            guard expectedSubscriptions.contains(characteristic.uuid) else { return }
+            activeSubscriptions.insert(characteristic.uuid)
+            if activeSubscriptions == expectedSubscriptions {
+                onStateChange?(.connected(peripheral.name ?? "PulsOximeter"))
+            }
         }
     }
 

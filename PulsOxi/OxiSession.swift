@@ -15,6 +15,10 @@ final class OxiSession {
     private let health = HealthWriter()
     private let bluetooth = OxiBluetooth()
     private var aggregator = MinuteAggregator()
+    private var syncingMinutes: Set<Date> = []
+#if DEBUG
+    private var simulationTask: Task<Void, Never>?
+#endif
 
     init(container: ModelContainer) {
         context = container.mainContext
@@ -45,6 +49,15 @@ final class OxiSession {
 
     func disconnect() {
         finishMinute()
+#if DEBUG
+        if simulationStarted {
+            simulationTask?.cancel()
+            simulationTask = nil
+            simulationStarted = false
+            state = .idle
+            return
+        }
+#endif
         bluetooth.disconnect()
     }
 
@@ -67,12 +80,13 @@ final class OxiSession {
         for average in pending { await sync(average) }
     }
 
+#if DEBUG
     func startSimulation() {
         guard !simulationStarted else { return }
         simulationStarted = true
         state = .connected("Simulation")
         Task { await health.requestAuthorization() }
-        Task {
+        simulationTask = Task {
             var timestamp = Date()
             while !Task.isCancelled {
                 timestamp = timestamp.addingTimeInterval(5)
@@ -81,6 +95,7 @@ final class OxiSession {
             }
         }
     }
+#endif
 
     private func persist(_ summary: MinuteSummary) {
         let start = summary.minuteStart
@@ -97,6 +112,9 @@ final class OxiSession {
     }
 
     private func sync(_ average: MinuteAverage) async {
+        guard !average.healthSynced, !syncingMinutes.contains(average.minuteStart) else { return }
+        syncingMinutes.insert(average.minuteStart)
+        defer { syncingMinutes.remove(average.minuteStart) }
         let summary = MinuteSummary(minuteStart: average.minuteStart, spo2: average.spo2,
                                     pulse: average.pulse, sampleCount: average.sampleCount)
         do {

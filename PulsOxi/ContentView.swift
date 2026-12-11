@@ -2,21 +2,41 @@ import Foundation
 import SwiftUI
 import SwiftData
 import UIKit
+import Charts
 import PulsOxiKit
 
 struct ContentView: View {
+    var body: some View {
+        TabView {
+            Tab("Übersicht", systemImage: "waveform.path.ecg") {
+                DashboardView()
+            }
+            Tab("Minutenwerte", systemImage: "list.bullet.rectangle") {
+                MinutesView()
+            }
+        }
+        .tint(.pulsoxiAccent)
+        .tabBarMinimizeBehavior(.onScrollDown)
+    }
+}
+
+struct DashboardView: View {
     @Environment(OxiSession.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Query(sort: \MinuteAverage.minuteStart, order: .reverse) private var averages: [MinuteAverage]
     @State private var showDevices = false
+    @ScaledMetric(relativeTo: .largeTitle) private var heroValueSize: CGFloat = 56
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
-                    vitalsCard
-                    historySection
+                VStack(spacing: 24) {
+                    heroCard
+                    if !chartData.isEmpty {
+                        trendCard
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
@@ -26,7 +46,8 @@ struct ContentView: View {
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .navigationTitle("PulsOxi")
             .safeAreaInset(edge: .bottom) {
-                controls
+                actionButton
+                    .frame(maxWidth: .infinity)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 8)
             }
@@ -34,12 +55,13 @@ struct ContentView: View {
                 deviceSheet
             }
             .task {
+#if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-simulateReadings") {
                     session.startSimulation()
                 }
+#endif
             }
         }
-        .tint(.pulsoxiAccent)
         .onChange(of: session.state) { _, _ in
             UIAccessibility.post(notification: .announcement, argument: statusText)
         }
@@ -64,7 +86,26 @@ struct ContentView: View {
         }
     }
 
-    private var statusPill: some View {
+    private var heroCard: some View {
+        VStack(spacing: 24) {
+            heroStatus
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 24) {
+                    spo2Block
+                    secondaryMetrics
+                }
+            } else {
+                HStack(spacing: 20) {
+                    spo2Ring
+                    secondaryMetrics
+                }
+            }
+        }
+        .padding(24)
+        .background { heroBackground }
+    }
+
+    private var heroStatus: some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(statusColor)
@@ -72,212 +113,297 @@ struct ContentView: View {
                 .accessibilityHidden(true)
             Text(statusText)
                 .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.8)
+                .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            if session.live != nil {
+                Text("Live")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.pulsoxiAccent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.pulsoxiAccent.opacity(0.12), in: .capsule)
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.background.secondary, in: .capsule)
         .accessibilityElement(children: .combine)
     }
 
-    private var controls: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 12) {
-                    statusPill.frame(maxWidth: .infinity)
-                    actionButton.frame(maxWidth: .infinity)
-                }
-            } else {
-                HStack(spacing: 12) {
-                    statusPill
-                    Spacer(minLength: 0)
-                    actionButton
+    private var heroBackground: some View {
+        RoundedRectangle(cornerRadius: 32, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: colorScheme == .dark
+                        ? [Color(red: 0.10, green: 0.14, blue: 0.23),
+                           Color(red: 0.04, green: 0.06, blue: 0.10)]
+                        : [Color.white,
+                           Color(red: 1.0, green: 0.96, blue: 0.96)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.07),
+                    radius: 24, y: 12)
+    }
+
+    private var spo2Ring: some View {
+        let fraction = min(max((session.live?.spo2 ?? 0) / 100, 0), 1)
+        return ZStack {
+            Circle()
+                .stroke(.primary.opacity(0.06), lineWidth: 14)
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(
+                    AngularGradient(
+                        colors: [Color.pulsoxiAccent,
+                                 Color(red: 1.0, green: 0.55, blue: 0.45),
+                                 Color.pulsoxiAccent],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .shadow(color: Color.pulsoxiAccent.opacity(0.35), radius: 8, y: 2)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: fraction)
+            VStack(spacing: 4) {
+                Text("SpO₂")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(spo2Whole)
+                        .font(.system(size: heroValueSize, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text("%")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
+            .padding(.horizontal, 16)
         }
+        .frame(width: 170, height: 170)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spo2AccessibilityLabel)
+    }
+
+    private var spo2Block: some View {
+        VStack(spacing: 6) {
+            Text("SpO₂")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(spo2Whole)
+                    .font(.system(size: heroValueSize, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                Text("%")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Text("Sauerstoffsättigung")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spo2AccessibilityLabel)
+    }
+
+    private var spo2AccessibilityLabel: String {
+        session.live?.spo2.map { "Sauerstoffsättigung \(OxiFormat.spo2($0))" }
+            ?? "Sauerstoffsättigung, kein Wert"
+    }
+
+    private var secondaryMetrics: some View {
+        VStack(spacing: 12) {
+            metricTile(icon: "heart.fill", tint: .pulsoxiAccent,
+                       label: "Puls", value: pulseText)
+            metricTile(icon: "waveform.path.ecg", tint: .pulsoxiMint,
+                       label: "Perfusion", value: perfusionText)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func metricTile(icon: String, tint: Color, label: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(tint)
+                .frame(width: 36, height: 36)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(value)
+                    .font(.title3.weight(.semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .contentTransition(reduceMotion ? .identity : .numericText())
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label), \(value)")
+    }
+
+    private var chartData: [MinuteAverage] {
+        Array(Array(averages.prefix(30)).reversed())
+    }
+
+    private var chartStats: (mean: Double, min: Double, max: Double)? {
+        let values = chartData.map(\.spo2)
+        guard let minimum = values.min(), let maximum = values.max() else { return nil }
+        return (values.reduce(0, +) / Double(values.count), minimum, maximum)
+    }
+
+    private var spo2Domain: ClosedRange<Double> {
+        let values = chartData.map(\.spo2)
+        guard let minimum = values.min(), let maximum = values.max() else { return 90...100 }
+        let lower = max(0, floor(minimum) - 2)
+        let upper = min(100, max(lower + 4, ceil(maximum) + 2))
+        return lower...upper
+    }
+
+    private var trendCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Verlauf")
+                    .font(.headline)
+                Spacer()
+                Text("Letzte 30 Minuten")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Chart {
+                ForEach(chartData, id: \.minuteStart) { average in
+                    AreaMark(
+                        x: .value("Zeit", average.minuteStart),
+                        y: .value("SpO₂", average.spo2)
+                    )
+                    .foregroundStyle(
+                        LinearGradient(colors: [Color.pulsoxiAccent.opacity(0.16), Color.pulsoxiAccent.opacity(0.01)],
+                                       startPoint: .top, endPoint: .bottom)
+                    )
+                    LineMark(
+                        x: .value("Zeit", average.minuteStart),
+                        y: .value("SpO₂", average.spo2)
+                    )
+                    .foregroundStyle(Color.pulsoxiAccent)
+                    .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                    .interpolationMethod(.catmullRom)
+                }
+                if let latest = chartData.last {
+                    PointMark(
+                        x: .value("Zeit", latest.minuteStart),
+                        y: .value("SpO₂", latest.spo2)
+                    )
+                    .foregroundStyle(Color.pulsoxiAccent)
+                    .symbolSize(50)
+                }
+            }
+            .chartXAxis(.hidden)
+            .chartYAxis(.hidden)
+            .chartYScale(domain: spo2Domain)
+            .frame(height: 110)
+            .clipped()
+            .accessibilityHidden(true)
+
+            if let stats = chartStats {
+                HStack(spacing: 16) {
+                    stat("Ø", value: stats.mean)
+                    stat("Min", value: stats.min)
+                    stat("Max", value: stats.max)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Durchschnitt \(OxiFormat.spo2(stats.mean)), Minimum \(OxiFormat.spo2(stats.min)), Maximum \(OxiFormat.spo2(stats.max))")
+            }
+        }
+        .padding(20)
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+
+    private func stat(_ label: String, value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(OxiFormat.spo2(value, fractionDigits: 0))
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var spo2Whole: String {
+        session.live?.spo2.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—"
+    }
+
+    private var pulseText: String {
+        session.live?.pulse.map(OxiFormat.pulse) ?? "—"
+    }
+
+    private var perfusionText: String {
+        session.live?.perfusionIndex.map(OxiFormat.perfusion) ?? "—"
     }
 
     @ViewBuilder
     private var actionButton: some View {
         switch session.state {
         case .connected:
-            Button("Trennen") { session.disconnect() }
-                .buttonStyle(.glass)
+            Button {
+                session.disconnect()
+            } label: {
+                Label("Trennen", systemImage: "xmark.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .tint(.primary)
         case .idle:
-            Button("Gerät suchen") {
+            Button {
                 session.startScan()
                 showDevices = true
+            } label: {
+                Label("Gerät suchen", systemImage: "antenna.radiowaves.left.and.right")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
         case .unavailable:
-            Button("Erneut versuchen") {
+            Button {
                 session.startScan()
                 showDevices = true
+            } label: {
+                Label("Erneut versuchen", systemImage: "arrow.clockwise")
+                    .frame(maxWidth: .infinity)
             }
             .buttonStyle(.glassProminent)
         case .scanning:
-            Button("Abbrechen") { session.stopScan() }
-                .buttonStyle(.glass)
+            Button {
+                session.stopScan()
+            } label: {
+                Label("Suche abbrechen", systemImage: "xmark")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glass)
+            .tint(.primary)
         case .connecting:
-            Button("Abbrechen") { session.disconnect() }
-                .buttonStyle(.glass)
-        }
-    }
-
-    private var vitalsCard: some View {
-        VStack(spacing: 20) {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 16) {
-                    metric(icon: "lungs.fill", label: "SpO₂",
-                           accessibleLabel: "Sauerstoffsättigung", value: spo2Text)
-                    Divider()
-                    metric(icon: "heart.fill", label: "Puls",
-                           accessibleLabel: "Puls", value: pulseText)
-                    Divider()
-                    metric(icon: "waveform.path.ecg", label: "Perfusion",
-                           accessibleLabel: "Perfusionsindex", value: perfusionText)
-                }
-            } else {
-                HStack(spacing: 12) {
-                    metric(icon: "lungs.fill", label: "SpO₂",
-                           accessibleLabel: "Sauerstoffsättigung", value: spo2Text)
-                    metric(icon: "heart.fill", label: "Puls",
-                           accessibleLabel: "Puls", value: pulseText)
-                    metric(icon: "waveform.path.ecg", label: "Perfusion",
-                           accessibleLabel: "Perfusionsindex", value: perfusionText)
-                }
+            Button {
+                session.disconnect()
+            } label: {
+                Label("Verbindung abbrechen", systemImage: "xmark")
+                    .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.glass)
+            .tint(.primary)
         }
-        .padding(20)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 28))
-    }
-
-    private func metric(icon: String, label: String, accessibleLabel: String, value: String) -> some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .accessibilityHidden(true)
-                Text(label)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title2.weight(.semibold))
-                .monospacedDigit()
-                .contentTransition(reduceMotion ? .identity : .numericText())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(accessibleLabel), \(value)")
-    }
-
-    private var spo2Text: String {
-        session.live?.spo2.map(formatSpo2) ?? "—"
-    }
-
-    private var pulseText: String {
-        session.live?.pulse.map(formatPulse) ?? "—"
-    }
-
-    private var perfusionText: String {
-        session.live?.perfusionIndex.map(formatPerfusion) ?? "—"
-    }
-
-    private func formatSpo2(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(1))) + " %"
-    }
-
-    private func formatPulse(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(0))) + " bpm"
-    }
-
-    private func formatPerfusion(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(1))) + " %"
-    }
-
-    private var historySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Minutenwerte")
-                .font(.title3.weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            if averages.isEmpty {
-                ContentUnavailableView(
-                    "Noch keine Minutenwerte",
-                    systemImage: "waveform.path.ecg",
-                    description: Text("Verbinde das Pulsoximeter und starte eine Messung.")
-                )
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 20)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 28))
-            } else {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(averages.prefix(50).enumerated()), id: \.element.id) { index, average in
-                        historyRow(average)
-                        if index < min(averages.count, 50) - 1 {
-                            Divider()
-                        }
-                    }
-                }
-                .padding(.horizontal, 16)
-                .background(.background.secondary, in: RoundedRectangle(cornerRadius: 28))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func historyRow(_ average: MinuteAverage) -> some View {
-        let time = average.minuteStart.formatted(date: .omitted, time: .shortened)
-        let spo2 = formatSpo2(average.spo2)
-        let pulse = formatPulse(average.pulse)
-        let health = average.healthSynced ? ", in Health gespeichert" : ""
-        return Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(time)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    HStack(spacing: 12) {
-                        Text(spo2)
-                            .font(.subheadline.weight(.medium))
-                            .monospacedDigit()
-                        Text(pulse)
-                            .font(.subheadline.weight(.medium))
-                            .monospacedDigit()
-                        Spacer(minLength: 0)
-                        if average.healthSynced {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                        }
-                    }
-                }
-            } else {
-                HStack(spacing: 16) {
-                    Text(time)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    Spacer(minLength: 0)
-                    Text(spo2)
-                        .font(.subheadline.weight(.medium))
-                        .monospacedDigit()
-                    Text(pulse)
-                        .font(.subheadline.weight(.medium))
-                        .monospacedDigit()
-                    if average.healthSynced {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(time), Sauerstoffsättigung \(spo2), Puls \(pulse)\(health)")
     }
 
     private var deviceSheet: some View {
@@ -341,10 +467,17 @@ private struct AmbientBackground: View {
                 startRadius: 20,
                 endRadius: 420
             )
+            RadialGradient(
+                colors: [Color.pulsoxiMint.opacity(colorScheme == .dark ? 0.10 : 0.08), .clear],
+                center: .bottomLeading,
+                startRadius: 20,
+                endRadius: 360
+            )
         }
     }
 }
 
 extension Color {
     static let pulsoxiAccent = Color(red: 0.95, green: 0.33, blue: 0.36)
+    static let pulsoxiMint = Color(red: 0.24, green: 0.91, blue: 0.79)
 }
