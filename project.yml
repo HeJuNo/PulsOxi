@@ -36,6 +36,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         NSBluetoothAlwaysUsageDescription: Verbindet sich mit dem Pulsoximeter, um Messwerte zu empfangen.
+        NSHealthShareUsageDescription: PulsOxi liest keine Gesundheitsdaten. Der Eintrag ist für die HealthKit-Integration erforderlich.
         NSHealthUpdateUsageDescription: Speichert Minuten-Mittelwerte von Sauerstoffsättigung und Puls in Apple Health.
         UILaunchScreen: {}
         UIApplicationSceneManifest:

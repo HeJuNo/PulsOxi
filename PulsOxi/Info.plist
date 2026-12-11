@@ -24,6 +24,8 @@
 	<false/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Verbindet sich mit dem Pulsoximeter, um Messwerte zu empfangen.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>PulsOxi liest keine Gesundheitsdaten. Der Eintrag ist für die HealthKit-Integration erforderlich.</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Speichert Minuten-Mittelwerte von Sauerstoffsättigung und Puls in Apple Health.</string>
 	<key>UIApplicationSceneManifest</key>
