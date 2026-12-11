@@ -233,14 +233,17 @@ struct DashboardView: View {
     private var secondaryMetrics: some View {
         VStack(spacing: 12) {
             metricTile(icon: "heart.fill", tint: accent,
-                       label: "Puls", value: pulseText)
+                       label: "Puls (bpm)", value: pulseNumber,
+                       accessibilityLabel: "Puls, \(pulseText)")
             metricTile(icon: "waveform.path.ecg", tint: perfusionTint,
-                       label: "Perfusion", value: perfusionText)
+                       label: "Perfusion", value: perfusionText,
+                       accessibilityLabel: "Perfusionsindex, \(perfusionText)")
         }
         .frame(maxWidth: .infinity)
     }
 
-    private func metricTile(icon: String, tint: Color, label: String, value: String) -> some View {
+    private func metricTile(icon: String, tint: Color, label: String, value: String,
+                            accessibilityLabel: String? = nil) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.title3)
@@ -267,7 +270,7 @@ struct DashboardView: View {
         .padding(.vertical, 12)
         .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label), \(value)")
+        .accessibilityLabel(accessibilityLabel ?? "\(label), \(value)")
     }
 
     private var chartData: [MinuteAverage] {
@@ -366,6 +369,10 @@ struct DashboardView: View {
 
     private var pulseText: String {
         session.live?.pulse.map(OxiFormat.pulse) ?? "—"
+    }
+
+    private var pulseNumber: String {
+        session.live?.pulse.map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "—"
     }
 
     private var perfusionText: String {
