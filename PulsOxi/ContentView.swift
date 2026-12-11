@@ -60,8 +60,10 @@ struct DashboardView: View {
 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("-simulateReadings") {
                     session.startSimulation()
+                    return
                 }
 #endif
+                session.autoConnect()
             }
         }
         .onChange(of: session.state) { _, _ in

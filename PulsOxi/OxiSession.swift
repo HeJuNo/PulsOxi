@@ -16,6 +16,7 @@ final class OxiSession {
     private let bluetooth = OxiBluetooth()
     private var aggregator = MinuteAggregator()
     private var syncingMinutes: Set<Date> = []
+    private var autoConnectAttempted = false
 #if DEBUG
     private var simulationTask: Task<Void, Never>?
 #endif
@@ -44,6 +45,12 @@ final class OxiSession {
     func startScan() { bluetooth.startScan() }
 
     func stopScan() { bluetooth.stopScan() }
+
+    func autoConnect() {
+        guard !autoConnectAttempted else { return }
+        autoConnectAttempted = true
+        bluetooth.startAutoConnect()
+    }
 
     func connect(_ device: OxiDevice) { bluetooth.connect(device) }
 

@@ -33,25 +33,37 @@ final class OxiBluetooth: NSObject {
     private var scanRequested = false
     private var expectedSubscriptions: Set<CBUUID> = []
     private var activeSubscriptions: Set<CBUUID> = []
+    private var autoConnectMode = false
+    private var autoConnectTimeoutTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var userInitiatedDisconnect = false
 
     func startScan() {
-        scanRequested = true
-        discovered.removeAll()
-        onDevicesChange?([])
-        if manager.state == .poweredOn {
-            onStateChange?(.scanning)
-            manager.scanForPeripherals(withServices: nil)
-        }
-        // Otherwise wait for centralManagerDidUpdateState to start.
+        userInitiatedDisconnect = false
+        cancelAutoReconnect()
+        beginScanning()
+    }
+
+    func startAutoConnect() {
+        guard peripheral == nil, !scanRequested else { return }
+        guard RememberedDeviceStore.id != nil else { return }
+        userInitiatedDisconnect = false
+        autoConnectMode = true
+        beginScanning()
+        scheduleAutoConnectTimeout()
     }
 
     func stopScan() {
         scanRequested = false
+        cancelAutoReconnect()
         manager.stopScan()
         if peripheral == nil { onStateChange?(.idle) }
     }
 
     func connect(_ device: OxiDevice) {
+        userInitiatedDisconnect = false
+        cancelAutoReconnect()
+        scanRequested = false
         manager.stopScan()
         guard let found = peripherals[device.id] else {
             onStateChange?(.idle)
@@ -66,11 +78,60 @@ final class OxiBluetooth: NSObject {
     }
 
     func disconnect() {
+        userInitiatedDisconnect = true
+        cancelAutoReconnect()
+        scanRequested = false
+        manager.stopScan()
         if let peripheral { manager.cancelPeripheralConnection(peripheral) }
         peripheral = nil
         expectedSubscriptions.removeAll()
         activeSubscriptions.removeAll()
         onStateChange?(.idle)
+    }
+
+    private func beginScanning() {
+        scanRequested = true
+        discovered.removeAll()
+        peripherals.removeAll()
+        onDevicesChange?([])
+        if manager.state == .poweredOn {
+            onStateChange?(.scanning)
+            manager.scanForPeripherals(withServices: nil)
+        }
+        // Otherwise wait for centralManagerDidUpdateState to start.
+    }
+
+    private func cancelAutoReconnect() {
+        autoConnectMode = false
+        autoConnectTimeoutTask?.cancel()
+        autoConnectTimeoutTask = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+    }
+
+    private func scheduleAutoConnectTimeout() {
+        autoConnectTimeoutTask?.cancel()
+        autoConnectTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(30))
+            guard !Task.isCancelled, let self else { return }
+            self.autoConnectTimeoutTask = nil
+            guard self.autoConnectMode, self.peripheral == nil else { return }
+            self.autoConnectMode = false
+            self.scanRequested = false
+            self.manager.stopScan()
+            self.onStateChange?(.idle)
+        }
+    }
+
+    private func scheduleReconnect() {
+        guard RememberedDeviceStore.id != nil else { return }
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, let self else { return }
+            self.reconnectTask = nil
+            self.startAutoConnect()
+        }
     }
 
     private func handleValue(_ data: Data, characteristic uuid: CBUUID) {
@@ -113,6 +174,24 @@ extension OxiBluetooth: CBCentralManagerDelegate {
             .contains(CBUUID(string: "1822"))
         let rssi = RSSI.intValue
         MainActor.assumeIsolated {
+            if autoConnectMode,
+               let target = RememberedDeviceStore.id,
+               peripheral.identifier == target {
+                autoConnectMode = false
+                autoConnectTimeoutTask?.cancel()
+                autoConnectTimeoutTask = nil
+                scanRequested = false
+                manager.stopScan()
+                self.peripheral = peripheral
+                peripheral.delegate = self
+                expectedSubscriptions.removeAll()
+                activeSubscriptions.removeAll()
+                let name = peripheral.name ?? advertisedName ?? RememberedDeviceStore.name ?? "PulsOximeter"
+                onStateChange?(.connecting(name))
+                manager.connect(peripheral)
+                return
+            }
+
             let rawName = peripheral.name ?? advertisedName
             let name = rawName.flatMap { $0.isEmpty ? nil : $0 }
             guard OxiDeviceFilter.isCandidate(name: name, advertisesPLX: advertisesPLX) else { return }
@@ -146,6 +225,9 @@ extension OxiBluetooth: CBCentralManagerDelegate {
             self.peripheral = nil
             expectedSubscriptions.removeAll()
             activeSubscriptions.removeAll()
+            autoConnectMode = false
+            autoConnectTimeoutTask?.cancel()
+            autoConnectTimeoutTask = nil
             onStateChange?(.idle)
         }
     }
@@ -154,11 +236,14 @@ extension OxiBluetooth: CBCentralManagerDelegate {
                                     didDisconnectPeripheral peripheral: CBPeripheral,
                                     error: Error?) {
         MainActor.assumeIsolated {
+            let wasUserInitiated = userInitiatedDisconnect
+            userInitiatedDisconnect = false
             self.peripheral = nil
             expectedSubscriptions.removeAll()
             activeSubscriptions.removeAll()
             onStateChange?(.idle)
             onDisconnect?()
+            if !wasUserInitiated { scheduleReconnect() }
         }
     }
 }
@@ -211,7 +296,11 @@ extension OxiBluetooth: CBPeripheralDelegate {
             guard expectedSubscriptions.contains(characteristic.uuid) else { return }
             activeSubscriptions.insert(characteristic.uuid)
             if activeSubscriptions == expectedSubscriptions {
-                onStateChange?(.connected(peripheral.name ?? "PulsOximeter"))
+                reconnectTask?.cancel()
+                reconnectTask = nil
+                let name = peripheral.name ?? RememberedDeviceStore.name ?? "PulsOximeter"
+                RememberedDeviceStore.save(id: peripheral.identifier, name: name)
+                onStateChange?(.connected(name))
             }
         }
     }
