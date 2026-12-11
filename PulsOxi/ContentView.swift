@@ -6,6 +6,7 @@ import PulsOxiKit
 struct ContentView: View {
     @Environment(OxiSession.self) private var session
     @Query(sort: \MinuteAverage.minuteStart, order: .reverse) private var averages: [MinuteAverage]
+    @State private var showDevices = false
 
     var body: some View {
         NavigationStack {
@@ -18,6 +19,9 @@ struct ContentView: View {
                 .padding()
             }
             .navigationTitle("PulsOxi")
+            .sheet(isPresented: $showDevices, onDismiss: { session.stopScan() }) {
+                deviceSheet
+            }
             .task {
                 if ProcessInfo.processInfo.arguments.contains("-simulateReadings") {
                     session.startSimulation()
@@ -26,14 +30,66 @@ struct ContentView: View {
         }
     }
 
+    private var statusText: String {
+        switch session.state {
+        case .idle: "Nicht verbunden"
+        case .scanning: "Suche läuft …"
+        case .connecting(let name): "Verbinde mit \(name) …"
+        case .connected(let name): "Verbunden mit \(name)"
+        case .unavailable: "Bluetooth nicht verfügbar"
+        }
+    }
+
     private var statusCard: some View {
-        VStack(spacing: 8) {
-            Text("Nicht verbunden")
+        VStack(spacing: 12) {
+            Text(statusText)
                 .font(.headline)
+            switch session.state {
+            case .connected:
+                Button("Trennen", role: .destructive) { session.disconnect() }
+                    .buttonStyle(.bordered)
+            case .idle, .unavailable:
+                Button("Gerät suchen") {
+                    session.startScan()
+                    showDevices = true
+                }
+                .buttonStyle(.borderedProminent)
+            case .scanning, .connecting:
+                EmptyView()
+            }
         }
         .frame(maxWidth: .infinity)
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var deviceSheet: some View {
+        NavigationStack {
+            List(session.devices) { device in
+                Button(device.name) {
+                    session.connect(device)
+                    showDevices = false
+                }
+            }
+            .navigationTitle("Geräte")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Abbrechen") { showDevices = false }
+                }
+            }
+            .overlay {
+                if session.devices.isEmpty {
+                    switch session.state {
+                    case .unavailable:
+                        Text("Bluetooth nicht verfügbar")
+                    case .scanning:
+                        ProgressView("Suche läuft …")
+                    default:
+                        ProgressView()
+                    }
+                }
+            }
+        }
     }
 
     private var liveCard: some View {

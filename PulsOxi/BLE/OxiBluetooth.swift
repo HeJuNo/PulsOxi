@@ -1,0 +1,177 @@
+import Foundation
+@preconcurrency import CoreBluetooth
+import PulsOxiKit
+
+enum OxiConnectionState: Equatable {
+    case idle
+    case scanning
+    case connecting(String)
+    case connected(String)
+    case unavailable
+}
+
+struct OxiDevice: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+}
+
+@MainActor
+final class OxiBluetooth: NSObject {
+    var onStateChange: ((OxiConnectionState) -> Void)?
+    var onDevicesChange: (([OxiDevice]) -> Void)?
+    var onReading: ((PLXMeasurement) -> Void)?
+    var onDisconnect: (() -> Void)?
+
+    private static let serviceUUID = CBUUID(string: "1822")
+    private static let continuousUUID = CBUUID(string: "2A5F")
+    private static let spotCheckUUID = CBUUID(string: "2A5E")
+
+    private lazy var manager: CBCentralManager = CBCentralManager(delegate: self, queue: .main)
+    private var peripheral: CBPeripheral?
+    private var peripherals: [UUID: CBPeripheral] = [:]
+    private var discovered: [UUID: OxiDevice] = [:]
+    private var scanRequested = false
+
+    func startScan() {
+        scanRequested = true
+        discovered.removeAll()
+        onDevicesChange?([])
+        if manager.state == .poweredOn {
+            onStateChange?(.scanning)
+            manager.scanForPeripherals(withServices: nil)
+        }
+        // Otherwise wait for centralManagerDidUpdateState to start.
+    }
+
+    func stopScan() {
+        scanRequested = false
+        manager.stopScan()
+        if peripheral == nil { onStateChange?(.idle) }
+    }
+
+    func connect(_ device: OxiDevice) {
+        manager.stopScan()
+        guard let found = peripherals[device.id] else {
+            onStateChange?(.idle)
+            return
+        }
+        peripheral = found
+        found.delegate = self
+        onStateChange?(.connecting(device.name))
+        manager.connect(found)
+    }
+
+    func disconnect() {
+        if let peripheral { manager.cancelPeripheralConnection(peripheral) }
+        peripheral = nil
+        onStateChange?(.idle)
+    }
+
+    private func handleValue(_ data: Data, characteristic uuid: CBUUID) {
+        let measurement: PLXMeasurement?
+        if uuid == Self.continuousUUID {
+            measurement = PLXParser.parseContinuous(data)
+        } else if uuid == Self.spotCheckUUID {
+            measurement = PLXParser.parseSpotCheck(data)
+        } else {
+            measurement = nil
+        }
+        guard let measurement else { return }
+        onReading?(measurement)
+    }
+}
+
+extension OxiBluetooth: CBCentralManagerDelegate {
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        MainActor.assumeIsolated {
+            switch central.state {
+            case .poweredOn:
+                if scanRequested {
+                    onStateChange?(.scanning)
+                    central.scanForPeripherals(withServices: nil)
+                }
+            case .unsupported, .unauthorized, .poweredOff:
+                onStateChange?(.unavailable)
+            default:
+                break
+            }
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager,
+                                    didDiscover peripheral: CBPeripheral,
+                                    advertisementData: [String: Any],
+                                    rssi RSSI: NSNumber) {
+        MainActor.assumeIsolated {
+            guard let name = peripheral.name, !name.isEmpty else { return }
+            let device = OxiDevice(id: peripheral.identifier, name: name)
+            peripherals[device.id] = peripheral
+            if discovered[device.id] == nil {
+                discovered[device.id] = device
+                onDevicesChange?(Array(discovered.values))
+            }
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        MainActor.assumeIsolated {
+            peripheral.discoverServices([Self.serviceUUID])
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager,
+                                    didFailToConnect peripheral: CBPeripheral,
+                                    error: Error?) {
+        MainActor.assumeIsolated {
+            self.peripheral = nil
+            onStateChange?(.idle)
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager,
+                                    didDisconnectPeripheral peripheral: CBPeripheral,
+                                    error: Error?) {
+        MainActor.assumeIsolated {
+            self.peripheral = nil
+            onStateChange?(.idle)
+            onDisconnect?()
+        }
+    }
+}
+
+extension OxiBluetooth: CBPeripheralDelegate {
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        MainActor.assumeIsolated {
+            guard error == nil,
+                  let service = peripheral.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
+                manager.cancelPeripheralConnection(peripheral)
+                return
+            }
+            peripheral.discoverCharacteristics([Self.continuousUUID, Self.spotCheckUUID], for: service)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral,
+                                didDiscoverCharacteristicsFor service: CBService,
+                                error: Error?) {
+        MainActor.assumeIsolated {
+            guard error == nil, let characteristics = service.characteristics, !characteristics.isEmpty else {
+                manager.cancelPeripheralConnection(peripheral)
+                return
+            }
+            for characteristic in characteristics {
+                peripheral.setNotifyValue(true, for: characteristic)
+            }
+            onStateChange?(.connected(peripheral.name ?? "PulsOximeter"))
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral,
+                                didUpdateValueFor characteristic: CBCharacteristic,
+                                error: Error?) {
+        MainActor.assumeIsolated {
+            guard error == nil, let data = characteristic.value else { return }
+            handleValue(data, characteristic: characteristic.uuid)
+        }
+    }
+}

@@ -8,13 +8,44 @@ import PulsOxiKit
 final class OxiSession {
     private(set) var live: OxiReading?
     private(set) var simulationStarted = false
+    private(set) var state: OxiConnectionState = .idle
+    private(set) var devices: [OxiDevice] = []
 
     private let context: ModelContext
     private let health = HealthWriter()
+    private let bluetooth = OxiBluetooth()
     private var aggregator = MinuteAggregator()
 
     init(container: ModelContainer) {
         context = container.mainContext
+        bluetooth.onStateChange = { [weak self] state in
+            guard let self, !self.simulationStarted else { return }
+            self.state = state
+            if case .connected = state {
+                Task { await self.health.requestAuthorization() }
+            }
+        }
+        bluetooth.onDevicesChange = { [weak self] devices in
+            self?.devices = devices
+        }
+        bluetooth.onReading = { [weak self] measurement in
+            guard let self else { return }
+            self.receive(OxiReading(spo2: measurement.spo2, pulse: measurement.pulse,
+                                    perfusionIndex: measurement.perfusionIndex,
+                                    timestamp: Date()))
+        }
+        bluetooth.onDisconnect = { [weak self] in self?.finishMinute() }
+    }
+
+    func startScan() { bluetooth.startScan() }
+
+    func stopScan() { bluetooth.stopScan() }
+
+    func connect(_ device: OxiDevice) { bluetooth.connect(device) }
+
+    func disconnect() {
+        finishMinute()
+        bluetooth.disconnect()
     }
 
     func receive(_ reading: OxiReading) {
@@ -39,6 +70,7 @@ final class OxiSession {
     func startSimulation() {
         guard !simulationStarted else { return }
         simulationStarted = true
+        state = .connected("Simulation")
         Task { await health.requestAuthorization() }
         Task {
             var timestamp = Date()
