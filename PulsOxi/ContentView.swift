@@ -6,6 +6,8 @@ import Charts
 import PulsOxiKit
 
 struct ContentView: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         TabView {
             Tab("Übersicht", systemImage: "waveform.path.ecg") {
@@ -15,7 +17,7 @@ struct ContentView: View {
                 MinutesView()
             }
         }
-        .tint(.pulsoxiAccent)
+        .tint(colorScheme == .dark ? .pulsoxiAccentDark : .pulsoxiAccent)
         .tabBarMinimizeBehavior(.onScrollDown)
     }
 }
@@ -65,6 +67,14 @@ struct DashboardView: View {
         .onChange(of: session.state) { _, _ in
             UIAccessibility.post(notification: .announcement, argument: statusText)
         }
+    }
+
+    private var accent: Color {
+        colorScheme == .dark ? .pulsoxiAccentDark : .pulsoxiAccent
+    }
+
+    private var perfusionTint: Color {
+        colorScheme == .dark ? Color(white: 0.72) : .pulsoxiMint
     }
 
     private var statusText: String {
@@ -122,10 +132,10 @@ struct DashboardView: View {
             if session.live != nil {
                 Text("Live")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.pulsoxiAccent)
+                    .foregroundStyle(accent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color.pulsoxiAccent.opacity(0.12), in: .capsule)
+                    .background(accent.opacity(0.12), in: .capsule)
             }
         }
         .accessibilityElement(children: .combine)
@@ -136,15 +146,19 @@ struct DashboardView: View {
             .fill(
                 LinearGradient(
                     colors: colorScheme == .dark
-                        ? [Color(red: 0.10, green: 0.14, blue: 0.23),
-                           Color(red: 0.04, green: 0.06, blue: 0.10)]
+                        ? [Color(white: 0.16), Color(white: 0.09)]
                         : [Color.white,
                            Color(red: 1.0, green: 0.96, blue: 0.96)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
             )
-            .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.07),
+            .overlay {
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .strokeBorder(.white.opacity(colorScheme == .dark ? 0.06 : 0),
+                                  lineWidth: 0.5)
+            }
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.5 : 0.07),
                     radius: 24, y: 12)
     }
 
@@ -157,15 +171,17 @@ struct DashboardView: View {
                 .trim(from: 0, to: fraction)
                 .stroke(
                     AngularGradient(
-                        colors: [Color.pulsoxiAccent,
-                                 Color(red: 1.0, green: 0.55, blue: 0.45),
-                                 Color.pulsoxiAccent],
+                        colors: [accent,
+                                 colorScheme == .dark
+                                     ? Color(red: 0.96, green: 0.62, blue: 0.52)
+                                     : Color(red: 1.0, green: 0.55, blue: 0.45),
+                                 accent],
                         center: .center
                     ),
                     style: StrokeStyle(lineWidth: 14, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
-                .shadow(color: Color.pulsoxiAccent.opacity(0.35), radius: 8, y: 2)
+                .shadow(color: accent.opacity(colorScheme == .dark ? 0.18 : 0.35), radius: 8, y: 2)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.6), value: fraction)
             VStack(spacing: 4) {
                 Text("SpO₂")
@@ -216,9 +232,9 @@ struct DashboardView: View {
 
     private var secondaryMetrics: some View {
         VStack(spacing: 12) {
-            metricTile(icon: "heart.fill", tint: .pulsoxiAccent,
+            metricTile(icon: "heart.fill", tint: accent,
                        label: "Puls", value: pulseText)
-            metricTile(icon: "waveform.path.ecg", tint: .pulsoxiMint,
+            metricTile(icon: "waveform.path.ecg", tint: perfusionTint,
                        label: "Perfusion", value: perfusionText)
         }
         .frame(maxWidth: .infinity)
@@ -290,14 +306,15 @@ struct DashboardView: View {
                         y: .value("SpO₂", average.spo2)
                     )
                     .foregroundStyle(
-                        LinearGradient(colors: [Color.pulsoxiAccent.opacity(0.16), Color.pulsoxiAccent.opacity(0.01)],
+                        LinearGradient(colors: [accent.opacity(colorScheme == .dark ? 0.12 : 0.16),
+                                                accent.opacity(0.01)],
                                        startPoint: .top, endPoint: .bottom)
                     )
                     LineMark(
                         x: .value("Zeit", average.minuteStart),
                         y: .value("SpO₂", average.spo2)
                     )
-                    .foregroundStyle(Color.pulsoxiAccent)
+                    .foregroundStyle(accent)
                     .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.catmullRom)
                 }
@@ -306,7 +323,7 @@ struct DashboardView: View {
                         x: .value("Zeit", latest.minuteStart),
                         y: .value("SpO₂", latest.spo2)
                     )
-                    .foregroundStyle(Color.pulsoxiAccent)
+                    .foregroundStyle(accent)
                     .symbolSize(50)
                 }
             }
@@ -452,32 +469,50 @@ private struct AmbientBackground: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(
-                colors: colorScheme == .dark
-                    ? [Color(red: 0.03, green: 0.05, blue: 0.09),
-                       Color(red: 0.08, green: 0.13, blue: 0.22)]
-                    : [Color(red: 0.95, green: 0.97, blue: 1.0),
-                       Color(red: 0.90, green: 0.93, blue: 0.97)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            RadialGradient(
-                colors: [Color.pulsoxiAccent.opacity(colorScheme == .dark ? 0.18 : 0.10), .clear],
-                center: .topTrailing,
-                startRadius: 20,
-                endRadius: 420
-            )
-            RadialGradient(
-                colors: [Color.pulsoxiMint.opacity(colorScheme == .dark ? 0.10 : 0.08), .clear],
-                center: .bottomLeading,
-                startRadius: 20,
-                endRadius: 360
-            )
+            if colorScheme == .dark {
+                LinearGradient(
+                    colors: [Color(white: 0.035), Color(white: 0.10)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                RadialGradient(
+                    colors: [Color.white.opacity(0.05), .clear],
+                    center: .topTrailing,
+                    startRadius: 20,
+                    endRadius: 420
+                )
+                RadialGradient(
+                    colors: [Color.white.opacity(0.03), .clear],
+                    center: .bottomLeading,
+                    startRadius: 20,
+                    endRadius: 360
+                )
+            } else {
+                LinearGradient(
+                    colors: [Color(red: 0.95, green: 0.97, blue: 1.0),
+                             Color(red: 0.90, green: 0.93, blue: 0.97)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                RadialGradient(
+                    colors: [Color.pulsoxiAccent.opacity(0.10), .clear],
+                    center: .topTrailing,
+                    startRadius: 20,
+                    endRadius: 420
+                )
+                RadialGradient(
+                    colors: [Color.pulsoxiMint.opacity(0.08), .clear],
+                    center: .bottomLeading,
+                    startRadius: 20,
+                    endRadius: 360
+                )
+            }
         }
     }
 }
 
 extension Color {
     static let pulsoxiAccent = Color(red: 0.95, green: 0.33, blue: 0.36)
+    static let pulsoxiAccentDark = Color(red: 0.82, green: 0.40, blue: 0.38)
     static let pulsoxiMint = Color(red: 0.24, green: 0.91, blue: 0.79)
 }
