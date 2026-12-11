@@ -458,7 +458,7 @@ struct DashboardView: View {
                         ContentUnavailableView(
                             "Keine passenden Geräte gefunden",
                             systemImage: "dot.radiowaves.left.and.right",
-                            description: Text("Pulsoximeter einschalten und erneut suchen.")
+                            description: Text("Pulsoximeter einschalten und nah an das iPhone halten.")
                         )
                     default:
                         ProgressView()

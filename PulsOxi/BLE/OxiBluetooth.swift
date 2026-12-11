@@ -111,17 +111,25 @@ extension OxiBluetooth: CBCentralManagerDelegate {
         let advertisedName = advertisementData[CBAdvertisementDataLocalNameKey] as? String
         let advertisesPLX = ((advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? [])
             .contains(CBUUID(string: "1822"))
+        let rssi = RSSI.intValue
         MainActor.assumeIsolated {
             let rawName = peripheral.name ?? advertisedName
             let name = rawName.flatMap { $0.isEmpty ? nil : $0 }
             guard OxiDeviceFilter.isCandidate(name: name, advertisesPLX: advertisesPLX) else { return }
             let device = OxiDevice(id: peripheral.identifier,
                                    name: name ?? "PulsOximeter")
-            peripherals[device.id] = peripheral
-            if discovered[device.id] == nil {
-                discovered[device.id] = device
-                onDevicesChange?(Array(discovered.values))
+            if discovered[device.id] != nil {
+                if !OxiProximityFilter.shouldKeep(rssi: rssi) {
+                    discovered.removeValue(forKey: device.id)
+                    peripherals.removeValue(forKey: device.id)
+                    onDevicesChange?(Array(discovered.values))
+                }
+                return
             }
+            guard OxiProximityFilter.shouldAdd(rssi: rssi) else { return }
+            peripherals[device.id] = peripheral
+            discovered[device.id] = device
+            onDevicesChange?(Array(discovered.values))
         }
     }
 
